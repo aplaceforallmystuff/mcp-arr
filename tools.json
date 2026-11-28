@@ -693,6 +693,366 @@
     }
   },
   {
+    "name": "radarr_get_history",
+    "description": "Get Radarr history for one movie, newest first: id, date, eventType and sourceTitle. Filter with eventType (1 = grabbed, 4 = download failed). Pass a grabbed record's id to radarr_mark_failed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "movieId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Radarr movie ID"
+        },
+        "eventType": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only this event type (1 = grabbed, 4 = download failed)"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum records (default 25, max 100)"
+        }
+      },
+      "required": [
+        "movieId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "radarr_mark_failed",
+    "description": "DESTRUCTIVE: mark a Radarr history record as failed. Radarr blocklists that release so it is not grabbed again, and starts its own search if \"Redownload Failed\" is on in its download client settings. Use the id of a grabbed record from radarr_get_history. Call only after the user approves; undo by removing the release from Radarr's blocklist.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "historyId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "History record ID from radarr_get_history"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves blocklisting this release"
+        }
+      },
+      "required": [
+        "historyId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "radarr_delete_movie_file",
+    "description": "DESTRUCTIVE: delete a movie file from disk and from Radarr. It goes to Radarr's recycle bin if one is configured; otherwise it is gone for good. Get IDs from radarr_get_movie_files. Call only after the user approves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "movieFileId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Radarr movie file ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves deleting this file"
+        }
+      },
+      "required": [
+        "movieFileId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "radarr_regrab",
+    "description": "DESTRUCTIVE when confirmed: replace a movie's current release in Radarr. Deletes the movie's file, marks its latest grab failed (blocklisting that release), then sends a MoviesSearch command. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "movieId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Radarr movie ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
+        }
+      },
+      "required": [
+        "movieId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "sonarr_get_history",
+    "description": "Get Sonarr history for one episode, newest first: id, date, eventType and sourceTitle. Filter with eventType (1 = grabbed, 4 = download failed). Pass a grabbed record's id to sonarr_mark_failed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "episodeId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sonarr episode ID"
+        },
+        "eventType": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only this event type (1 = grabbed, 4 = download failed)"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum records (default 25, max 100)"
+        }
+      },
+      "required": [
+        "episodeId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "sonarr_mark_failed",
+    "description": "DESTRUCTIVE: mark a Sonarr history record as failed. Sonarr blocklists that release so it is not grabbed again, and starts its own search if \"Redownload Failed\" is on in its download client settings. Use the id of a grabbed record from sonarr_get_history. Call only after the user approves; undo by removing the release from Sonarr's blocklist.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "historyId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "History record ID from sonarr_get_history"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves blocklisting this release"
+        }
+      },
+      "required": [
+        "historyId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "sonarr_delete_episode_file",
+    "description": "DESTRUCTIVE: delete a episode file from disk and from Sonarr. It goes to Sonarr's recycle bin if one is configured; otherwise it is gone for good. Get IDs from sonarr_get_episode_files. Call only after the user approves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "episodeFileId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sonarr episode file ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves deleting this file"
+        }
+      },
+      "required": [
+        "episodeFileId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "sonarr_regrab",
+    "description": "DESTRUCTIVE when confirmed: replace a episode's current release in Sonarr. Deletes the episode's file, marks its latest grab failed (blocklisting that release), then sends a EpisodeSearch command. A multi-episode file is deleted for every episode it holds, and all of those episodes are searched. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "episodeId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sonarr episode ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
+        }
+      },
+      "required": [
+        "episodeId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "lidarr_get_history",
+    "description": "Get Lidarr history for one album, newest first: id, date, eventType and sourceTitle. Filter with eventType (1 = grabbed, 4 = download failed). Pass a grabbed record's id to lidarr_mark_failed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Lidarr album ID"
+        },
+        "eventType": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only this event type (1 = grabbed, 4 = download failed)"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum records (default 25, max 100)"
+        }
+      },
+      "required": [
+        "albumId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "lidarr_mark_failed",
+    "description": "DESTRUCTIVE: mark a Lidarr history record as failed. Lidarr blocklists that release so it is not grabbed again, and starts its own search if \"Redownload Failed\" is on in its download client settings. Use the id of a grabbed record from lidarr_get_history. Call only after the user approves; undo by removing the release from Lidarr's blocklist.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "historyId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "History record ID from lidarr_get_history"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves blocklisting this release"
+        }
+      },
+      "required": [
+        "historyId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "lidarr_delete_track_file",
+    "description": "DESTRUCTIVE: delete a track file from disk and from Lidarr. It goes to Lidarr's recycle bin if one is configured; otherwise it is gone for good. Get IDs from lidarr_regrab (without confirmed). Call only after the user approves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "trackFileId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Lidarr track file ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves deleting this file"
+        }
+      },
+      "required": [
+        "trackFileId",
+        "confirmed"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "lidarr_regrab",
+    "description": "DESTRUCTIVE when confirmed: replace a album's current release in Lidarr. Deletes the album's file, marks its latest grab failed (blocklisting that release), then sends a AlbumSearch command. Every track file of the album is deleted. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Lidarr album ID"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
+        }
+      },
+      "required": [
+        "albumId"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "sonarr_get_series",
     "description": "Get TV series from Sonarr library with optional pagination, title filtering and sorting. Defaults to limit=25 to avoid very large responses. Use offset to fetch additional pages. Optional sortBy (dateAdded or sizeOnDisk) is applied before pagination.",
     "inputSchema": {

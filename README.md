@@ -288,6 +288,23 @@ Use `sonarr_get_episode_releases` or `radarr_get_movie_releases` to inspect inte
 
 Paginated queue responses include `statusMessages`, `downloadId`, `outputPath`, `sizeBytes` and `sizeLeftBytes`. These fields help distinguish failed downloads from completed downloads awaiting import. Queue absence alone does not establish success or failure. Output paths refer to the configured server filesystem.
 
+### Replacing a bad release
+
+Use these when a downloaded movie, episode or album is bad (wrong language, broken, fake) and you want a different release. Each exists for Radarr (per movie), Sonarr (per episode) and Lidarr (per album).
+
+| Tool | Description |
+|------|-------------|
+| `{service}_get_history` | History for one movie, episode or album, newest first: `id`, `date`, `eventType`, `sourceTitle`. `eventType=1` returns grabs only |
+| `{service}_mark_failed` | **Destructive.** Mark a grabbed history record as failed, which blocklists that release. Requires `confirmed=true` |
+| `radarr_delete_movie_file`, `sonarr_delete_episode_file`, `lidarr_delete_track_file` | **Destructive.** Delete a file from disk (to the app's recycle bin, if one is configured). Requires `confirmed=true` |
+| `{service}_regrab` | **Destructive when confirmed.** Delete the current file(s), mark the latest grab failed, then search again |
+
+`{service}_regrab` takes the movie, episode or album ID. Without `confirmed=true` it is a dry run: it reports the files, the grab it would blocklist and the search it would send, and changes nothing. After the user approves that plan, call it again with the dry run's `confirmWith` arguments (`confirmed=true` and `expectedHistoryId`). If the plan has changed since, for example because a new release was imported, the call is refused and nothing changes. Everything is looked up before anything changes.
+
+The grab it blocklists is the one the current file was imported from, matched through the import's `downloadId`, so a newer grab that is still downloading is left alone (with a warning). If no grab matches (for example after a manual import from outside a download client), nothing is changed and a warning is returned, because searching without blocklisting that release could grab it again. With no file on disk, the newest grab is used. If a step fails partway, the response lists which steps were applied.
+
+Sonarr deletes the whole episode file, so a multi-episode file is removed for every episode it holds, and all of them are searched. Lidarr deletes every track file of the album. If the app's "Redownload Failed" setting is on (the default), marking a grab failed also makes the app queue its own search. Radarr merges identical queued searches.
+
 ### Add Sonarr and Radarr file metadata tools
 
 Inspect existing episode and movie files with paginated summary or full MediaInfo responses. Defaults to 25 records; limit is capped at 100. No media files are opened or changed.
