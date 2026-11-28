@@ -24,6 +24,10 @@ const WRITE_TOOLS = [
   "lidarr_search_missing",
   "lidarr_add_artist",
   "prowlarr_test_indexers",
+  ...["radarr", "sonarr", "lidarr"].flatMap(service => [`${service}_mark_failed`, `${service}_regrab`]),
+  "radarr_delete_movie_file",
+  "sonarr_delete_episode_file",
+  "lidarr_delete_track_file",
 ];
 
 test("every tool declares an explicit readOnlyHint", async () => {

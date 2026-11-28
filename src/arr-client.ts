@@ -398,12 +398,31 @@ export interface SearchResult {
   disambiguation?: string;
 }
 
+// eventType arrives as a camelCase name (e.g. "grabbed") even though the
+// history endpoints filter on its integer value.
+export interface HistoryRecord {
+  id: number;
+  date: string;
+  eventType: string;
+  sourceTitle: string;
+  downloadId?: string;
+}
+
+export interface LidarrTrackFile {
+  id: number;
+  albumId: number;
+  path: string;
+  size: number;
+  dateAdded: string;
+}
+
 export interface SonarrEpisodeFile {
   id: number;
   seriesId: number;
   seasonNumber: number;
   relativePath: string;
   size: number;
+  dateAdded?: string;
   sceneName?: string;
   releaseGroup?: string;
   quality?: { quality?: { name?: string; resolution?: number } };
@@ -503,6 +522,14 @@ export class ArrClient {
 
     // DELETE endpoints answer 200 with an empty body.
     return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  /**
+   * Mark a grabbed history record as failed. The *arr app blocklists the
+   * release and, if "Redownload Failed" is enabled, queues its own search.
+   */
+  async markHistoryFailed(historyId: number): Promise<void> {
+    await this.request<unknown>(`/history/failed/${pathId(historyId)}`, { method: 'POST' });
   }
 
   /**
@@ -650,6 +677,38 @@ export class SonarrClient extends ArrClient {
 
   async getEpisodeFiles(seriesId: number): Promise<SonarrEpisodeFile[]> {
     return this['request']<SonarrEpisodeFile[]>(`/episodefile?seriesId=${pathId(seriesId)}`);
+  }
+
+  async getEpisodeFile(episodeFileId: number): Promise<SonarrEpisodeFile> {
+    return this.request<SonarrEpisodeFile>(`/episodefile/${pathId(episodeFileId)}`);
+  }
+
+  async getEpisodeById(episodeId: number): Promise<Episode> {
+    return this.request<Episode>(`/episode/${pathId(episodeId)}`);
+  }
+
+  // Sonarr ignores episodeFileId whenever seriesId is also given, so send it alone.
+  async getEpisodesByFile(episodeFileId: number): Promise<Episode[]> {
+    const episodes = await this.request<Episode[]>(`/episode?episodeFileId=${pathId(episodeFileId)}`);
+    return episodes.filter(e => e.episodeFileId === episodeFileId);
+  }
+
+  /** Newest first. Sonarr has no unpaged per-episode history route. */
+  async getEpisodeHistory(episodeId: number, eventType?: number, pageSize = 100): Promise<HistoryRecord[]> {
+    const params = new URLSearchParams({
+      episodeId: pathId(episodeId),
+      page: '1',
+      pageSize: String(pageSize),
+      sortKey: 'date',
+      sortDirection: 'descending',
+    });
+    if (eventType !== undefined) params.set('eventType', String(eventType));
+    const page = await this.request<{ records: HistoryRecord[] }>(`/history?${params}`);
+    return page.records;
+  }
+
+  async deleteEpisodeFile(episodeFileId: number): Promise<void> {
+    await this.request<unknown>(`/episodefile/${pathId(episodeFileId)}`, { method: 'DELETE' });
   }
 
   constructor(config: ArrConfig) {
@@ -844,6 +903,16 @@ export class RadarrClient extends ArrClient {
 
   async getMovieFiles(movieId: number): Promise<RadarrMovieFile[]> {
     return this['request']<RadarrMovieFile[]>(`/moviefile?movieId=${pathId(movieId)}`);
+  }
+
+  async getMovieHistory(movieId: number, eventType?: number): Promise<HistoryRecord[]> {
+    const params = new URLSearchParams({ movieId: pathId(movieId) });
+    if (eventType !== undefined) params.set('eventType', String(eventType));
+    return this.request<HistoryRecord[]>(`/history/movie?${params}`);
+  }
+
+  async deleteMovieFile(movieFileId: number): Promise<void> {
+    await this.request<unknown>(`/moviefile/${pathId(movieFileId)}`, { method: 'DELETE' });
   }
 
   constructor(config: ArrConfig) {
@@ -1050,6 +1119,20 @@ export class LidarrClient extends ArrClient {
    */
   async getMetadataProfiles(): Promise<MetadataProfile[]> {
     return this['request']<MetadataProfile[]>('/metadataprofile');
+  }
+
+  async getAlbumHistory(artistId: number, albumId: number, eventType?: number): Promise<HistoryRecord[]> {
+    const params = new URLSearchParams({ artistId: pathId(artistId), albumId: pathId(albumId) });
+    if (eventType !== undefined) params.set('eventType', String(eventType));
+    return this.request<HistoryRecord[]>(`/history/artist?${params}`);
+  }
+
+  async getTrackFiles(albumId: number): Promise<LidarrTrackFile[]> {
+    return this.request<LidarrTrackFile[]>(`/trackfile?albumId=${pathId(albumId)}`);
+  }
+
+  async deleteTrackFile(trackFileId: number): Promise<void> {
+    await this.request<unknown>(`/trackfile/${pathId(trackFileId)}`, { method: 'DELETE' });
   }
 }
 

@@ -33,6 +33,7 @@ import {
   ProwlarrClient,
   ArrService,
   ArrValidationError,
+  HistoryRecord,
 } from "./arr-client.js";
 import { trashClient, TrashService } from "./trash-client.js";
 import {
@@ -470,6 +471,88 @@ if (clients.radarr) {
     },
   );
 }
+
+// Replace-release tools: history, mark failed (blocklist), delete file, regrab.
+type ReleaseService = "radarr" | "sonarr" | "lidarr";
+
+const RELEASE_TARGETS: Record<ReleaseService, {
+  display: string; unit: string; idKey: string;
+  fileNoun: string; fileIdKey: string; filesHint: string; searchCommand: string;
+}> = {
+  radarr: { display: "Radarr", unit: "movie", idKey: "movieId", fileNoun: "movie_file", fileIdKey: "movieFileId", filesHint: "radarr_get_movie_files", searchCommand: "MoviesSearch" },
+  sonarr: { display: "Sonarr", unit: "episode", idKey: "episodeId", fileNoun: "episode_file", fileIdKey: "episodeFileId", filesHint: "sonarr_get_episode_files", searchCommand: "EpisodeSearch" },
+  lidarr: { display: "Lidarr", unit: "album", idKey: "albumId", fileNoun: "track_file", fileIdKey: "trackFileId", filesHint: "lidarr_regrab (without confirmed)", searchCommand: "AlbumSearch" },
+};
+
+// Blocklists a release and may queue a search; repeating it blocklists again.
+const MARKS_FAILED: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
+function addReplaceReleaseTools(service: ReleaseService) {
+  const { display, unit, idKey, fileNoun, fileIdKey, filesHint, searchCommand } = RELEASE_TARGETS[service];
+  const fileWords = fileNoun.replace("_", " ");
+  const multiFileNote = service === "sonarr"
+    ? " A multi-episode file is deleted for every episode it holds, and all of those episodes are searched."
+    : service === "lidarr" ? " Every track file of the album is deleted." : "";
+  TOOLS.push(
+    {
+      name: `${service}_get_history`,
+      annotations: READ_ONLY,
+      description: `Get ${display} history for one ${unit}, newest first: id, date, eventType and sourceTitle. Filter with eventType (1 = grabbed, 4 = download failed). Pass a grabbed record's id to ${service}_mark_failed.`,
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          [idKey]: { type: "integer", minimum: 1, description: `${display} ${unit} ID` },
+          eventType: { type: "integer", minimum: 0, description: "Only this event type (1 = grabbed, 4 = download failed)" },
+          limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum records (default 25, max 100)" },
+        },
+        required: [idKey],
+      },
+    },
+    {
+      name: `${service}_mark_failed`,
+      annotations: MARKS_FAILED,
+      description: `DESTRUCTIVE: mark a ${display} history record as failed. ${display} blocklists that release so it is not grabbed again, and starts its own search if "Redownload Failed" is on in its download client settings. Use the id of a grabbed record from ${service}_get_history. Call only after the user approves; undo by removing the release from ${display}'s blocklist.`,
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          historyId: { type: "integer", minimum: 1, description: `History record ID from ${service}_get_history` },
+          confirmed: { type: "boolean", description: "True only after the user approves blocklisting this release" },
+        },
+        required: ["historyId", "confirmed"],
+      },
+    },
+    {
+      name: `${service}_delete_${fileNoun}`,
+      annotations: DELETES,
+      description: `DESTRUCTIVE: delete a ${fileWords} from disk and from ${display}. It goes to ${display}'s recycle bin if one is configured; otherwise it is gone for good. Get IDs from ${filesHint}. Call only after the user approves.`,
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          [fileIdKey]: { type: "integer", minimum: 1, description: `${display} ${fileWords} ID` },
+          confirmed: { type: "boolean", description: "True only after the user approves deleting this file" },
+        },
+        required: [fileIdKey, "confirmed"],
+      },
+    },
+    {
+      name: `${service}_regrab`,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      description: `DESTRUCTIVE when confirmed: replace a ${unit}'s current release in ${display}. Deletes the ${unit}'s file, marks its latest grab failed (blocklisting that release), then sends a ${searchCommand} command.${multiFileNote} Without confirmed=true this is a dry run that only reports the plan; set confirmed=true only after the user approves that plan. If the ${unit} has no grab in history, nothing is changed and a warning is returned.`,
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          [idKey]: { type: "integer", minimum: 1, description: `${display} ${unit} ID` },
+          confirmed: { type: "boolean", description: "True only after the user approves the plan from a dry run; otherwise nothing is changed" },
+        },
+        required: [idKey],
+      },
+    },
+  );
+}
+
+if (clients.radarr) addReplaceReleaseTools("radarr");
+if (clients.sonarr) addReplaceReleaseTools("sonarr");
+if (clients.lidarr) addReplaceReleaseTools("lidarr");
 
 // Sonarr tools
 if (clients.sonarr) {
@@ -1383,6 +1466,158 @@ function parseLibrarySort(args: { sortBy?: unknown; sortDir?: unknown }): Librar
   return { sortBy, sortDir: sortDir ?? (sortBy === "dateAdded" ? "asc" : "desc") };
 }
 
+const GRABBED_EVENT = 1;
+
+function newestFirst(records: HistoryRecord[]): HistoryRecord[] {
+  return [...records].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+}
+
+function releaseClient<K extends ReleaseService>(service: K): NonNullable<(typeof clients)[K]> {
+  const client = clients[service];
+  if (!client) throw new Error(`${RELEASE_TARGETS[service].display} not configured`);
+  return client as NonNullable<(typeof clients)[K]>;
+}
+
+async function getReleaseHistory(service: ReleaseService, id: number, eventType?: number): Promise<HistoryRecord[]> {
+  switch (service) {
+    case "radarr":
+      return releaseClient("radarr").getMovieHistory(id, eventType);
+    case "sonarr":
+      return releaseClient("sonarr").getEpisodeHistory(id, eventType);
+    case "lidarr": {
+      const lidarr = releaseClient("lidarr");
+      const album = await lidarr.getAlbumById(id);
+      return lidarr.getAlbumHistory(album.artistId, id, eventType);
+    }
+  }
+}
+
+async function deleteReleaseFile(service: ReleaseService, fileId: number): Promise<void> {
+  switch (service) {
+    case "radarr": return releaseClient("radarr").deleteMovieFile(fileId);
+    case "sonarr": return releaseClient("sonarr").deleteEpisodeFile(fileId);
+    case "lidarr": return releaseClient("lidarr").deleteTrackFile(fileId);
+  }
+}
+
+interface RegrabPlan {
+  target: Record<string, unknown>;
+  files: Array<{ id: number; path: string; dateAdded?: string }>;
+  searchIds: number[];
+  search: () => Promise<{ id: number }>;
+}
+
+// Read-only: resolves everything regrab needs before anything is changed.
+async function planRegrab(service: ReleaseService, id: number): Promise<RegrabPlan> {
+  switch (service) {
+    case "radarr": {
+      const radarr = releaseClient("radarr");
+      const movie = await radarr.getMovieById(id);
+      const file = movie.movieFile;
+      return {
+        target: { id: movie.id, title: movie.title, year: movie.year, monitored: movie.monitored },
+        files: file ? [{ id: file.id, path: file.relativePath, dateAdded: file.dateAdded }] : [],
+        searchIds: [id],
+        search: () => radarr.searchMovie(id),
+      };
+    }
+    case "sonarr": {
+      const sonarr = releaseClient("sonarr");
+      const episode = await sonarr.getEpisodeById(id);
+      const target = {
+        id: episode.id, seriesId: episode.seriesId, seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber, title: episode.title, monitored: episode.monitored,
+      };
+      if (!episode.episodeFileId) {
+        return { target, files: [], searchIds: [id], search: () => sonarr.searchEpisode([id]) };
+      }
+      const file = await sonarr.getEpisodeFile(episode.episodeFileId);
+      const sharing = await sonarr.getEpisodesByFile(episode.episodeFileId);
+      const searchIds = [...new Set([id, ...sharing.map(e => e.id)])];
+      return {
+        target,
+        files: [{ id: file.id, path: file.relativePath, dateAdded: file.dateAdded }],
+        searchIds,
+        search: () => sonarr.searchEpisode(searchIds),
+      };
+    }
+    case "lidarr": {
+      const lidarr = releaseClient("lidarr");
+      const album = await lidarr.getAlbumById(id);
+      const files = await lidarr.getTrackFiles(id);
+      return {
+        target: { id: album.id, artistId: album.artistId, title: album.title, monitored: album.monitored },
+        files: files.map(f => ({ id: f.id, path: f.path, dateAdded: f.dateAdded })),
+        searchIds: [id],
+        search: () => lidarr.searchAlbum(id),
+      };
+    }
+  }
+}
+
+async function runRegrab(service: ReleaseService, id: number, dryRun: boolean) {
+  const { display, unit, fileNoun, fileIdKey, searchCommand } = RELEASE_TARGETS[service];
+  const plan = await planRegrab(service, id);
+  const grab = newestFirst(await getReleaseHistory(service, id, GRABBED_EVENT))[0];
+  const warnings: string[] = [];
+  const report = {
+    dryRun,
+    [unit]: plan.target,
+    files: plan.files,
+    latestGrab: grab ? { id: grab.id, date: grab.date, sourceTitle: grab.sourceTitle } : null,
+    actions: [] as Array<Record<string, unknown>>,
+    warnings,
+  };
+
+  if (!grab) {
+    warnings.push(`No grab found in ${display} history for this ${unit} (it may have been imported manually). Nothing was changed: without a blocklisted release, a new search could grab the same one again. Use ${service}_delete_${fileNoun} to delete the file on its own.`);
+    return jsonText(report);
+  }
+
+  const fileDates = plan.files.map(f => Date.parse(f.dateAdded ?? "")).filter(Number.isFinite);
+  if (fileDates.length > 0 && Date.parse(grab.date) > Math.max(...fileDates)) {
+    warnings.push(`The latest grab is newer than the file on disk, so it may be a download still in the queue rather than the release being replaced. Check ${service}_get_queue first.`);
+  }
+  if (plan.files.length === 0) {
+    warnings.push(`The ${unit} has no file on disk, so nothing will be deleted.`);
+  }
+
+  const steps: Array<{ action: Record<string, unknown>; run: () => Promise<unknown> }> = [
+    ...plan.files.map(f => ({
+      action: { step: `delete_${fileNoun}`, [fileIdKey]: f.id, path: f.path },
+      run: () => deleteReleaseFile(service, f.id),
+    })),
+    {
+      action: { step: "mark_failed", historyId: grab.id, sourceTitle: grab.sourceTitle },
+      run: () => releaseClient(service).markHistoryFailed(grab.id),
+    },
+    {
+      action: { step: "search", command: searchCommand, ids: plan.searchIds },
+      run: async () => {
+        const command = await plan.search();
+        return { commandId: command.id };
+      },
+    },
+  ];
+
+  report.actions = steps.map(s => ({ ...s.action, status: dryRun ? "planned" : "not_run" }));
+  if (dryRun) return jsonText(report);
+
+  for (const [index, step] of steps.entries()) {
+    try {
+      const result = await step.run();
+      report.actions[index] = { ...report.actions[index], status: "done", ...(result as object | undefined) };
+    } catch {
+      report.actions[index] = { ...report.actions[index], status: "failed" };
+      return {
+        ...jsonText({ ...report, error: "Service request failed partway through; steps marked done were applied. Check the service before retrying." }),
+        isError: true,
+      };
+    }
+  }
+  return jsonText(report);
+}
+
 // Returns a sorted copy; the stable sort keeps library order for equal keys.
 function sortLibrary<T>(items: T[], sort: LibrarySort, added: (item: T) => string | undefined, size: (item: T) => number | undefined): T[] {
   const sign = sort.sortDir === "asc" ? 1 : -1;
@@ -1941,6 +2176,46 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (!clients.radarr) throw new Error('Radarr not configured');
         return jsonText(await clients.radarr.getCommand((args as { commandId: number })?.commandId));
       }
+      case "radarr_get_history":
+      case "sonarr_get_history":
+      case "lidarr_get_history": {
+        const service = name.split("_")[0] as ReleaseService;
+        const input = args as Record<string, number | undefined>;
+        const records = await getReleaseHistory(service, input[RELEASE_TARGETS[service].idKey]!, input.eventType);
+        return jsonText(newestFirst(records).slice(0, input.limit ?? 25).map(r => ({
+          id: r.id, date: r.date, eventType: r.eventType, sourceTitle: r.sourceTitle,
+        })));
+      }
+
+      case "radarr_mark_failed":
+      case "sonarr_mark_failed":
+      case "lidarr_mark_failed": {
+        const service = name.split("_")[0] as ReleaseService;
+        const { historyId, confirmed } = args as { historyId: number; confirmed: boolean };
+        if (confirmed !== true) return textError("Explicit user approval is required before marking a release failed");
+        await releaseClient(service).markHistoryFailed(historyId);
+        return jsonText({ success: true, message: "Marked as failed; the release is blocklisted", historyId });
+      }
+
+      case "radarr_delete_movie_file":
+      case "sonarr_delete_episode_file":
+      case "lidarr_delete_track_file": {
+        const service = name.split("_")[0] as ReleaseService;
+        const { fileIdKey } = RELEASE_TARGETS[service];
+        const fileId = (args as Record<string, number>)[fileIdKey]!;
+        if ((args as { confirmed?: unknown }).confirmed !== true) return textError("Explicit user approval is required before deleting a file");
+        await deleteReleaseFile(service, fileId);
+        return jsonText({ success: true, message: "File deleted", [fileIdKey]: fileId });
+      }
+
+      case "radarr_regrab":
+      case "sonarr_regrab":
+      case "lidarr_regrab": {
+        const service = name.split("_")[0] as ReleaseService;
+        const input = args as Record<string, unknown>;
+        return await runRegrab(service, input[RELEASE_TARGETS[service].idKey] as number, input.confirmed !== true);
+      }
+
       case "sonarr_grab_release": {
         if (!clients.sonarr) throw new Error("Sonarr not configured");
         const input = args as { episodeId: number; indexerId: number; guid: string; confirmed: boolean; acknowledgedRejections?: string[] };
@@ -3211,7 +3486,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
   } catch (error) {
     const rawMessage = errorText(error);
-    const newTools = ["radarr_get_manual_import_candidates", "radarr_manual_import", "radarr_get_command", "sonarr_grab_release", "radarr_grab_release", "sonarr_get_episode_files", "radarr_get_movie_files", "sonarr_get_episode_releases", "radarr_get_movie_releases"];
+    const newTools = ["radarr_get_manual_import_candidates", "radarr_manual_import", "radarr_get_command", "sonarr_grab_release", "radarr_grab_release", "sonarr_get_episode_files", "radarr_get_movie_files", "sonarr_get_episode_releases", "radarr_get_movie_releases",
+      ...(Object.keys(RELEASE_TARGETS) as ReleaseService[]).flatMap(s => [`${s}_get_history`, `${s}_mark_failed`, `${s}_delete_${RELEASE_TARGETS[s].fileNoun}`, `${s}_regrab`])];
     const errorMessage = newTools.includes(name) && !(error instanceof ArrValidationError || error instanceof ToolArgumentError)
       ? 'Service request failed; check the service logs and current state before retrying' : rawMessage;
     return {
