@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- `radarr_delete_queue_item` no longer reports an error after removing the item. Radarr answers `DELETE /queue/{id}` with an empty body, which the client tried to parse as JSON; empty responses are now accepted.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added

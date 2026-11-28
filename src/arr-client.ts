@@ -496,12 +496,13 @@ export class ArrClient {
       headers,
     });
 
+    const text = await response.text();
     if (!response.ok) {
-      const text = await response.text();
       throw new Error(`${this.serviceName} API error: ${response.status} ${response.statusText} - ${text}`);
     }
 
-    return response.json() as Promise<T>;
+    // DELETE endpoints answer 200 with an empty body.
+    return (text ? JSON.parse(text) : undefined) as T;
   }
 
   /**
