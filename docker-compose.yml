@@ -1,11 +1,12 @@
 # Ready-to-run Compose file for self-hosting mcp-arr in remote HTTP mode
 # (e.g. for n8n). Pulls the published image from GHCR.
 #
-# SECURITY: the HTTP MCP endpoint is UNAUTHENTICATED. The default below binds the
-# container to all interfaces (HOST=0.0.0.0) and maps port 3000 on the host.
-# Keep this on a trusted/LAN network or behind an authenticating reverse proxy —
-# do NOT expose port 3000 directly to the public internet. To restrict host access
-# to localhost only, change the port mapping to "127.0.0.1:3000:3000".
+# SECURITY: the HTTP MCP endpoint is UNAUTHENTICATED unless MCP_AUTH_TOKEN is set,
+# and the default below binds the container to all interfaces (HOST=0.0.0.0) and
+# maps port 3000 on the host. Set MCP_AUTH_TOKEN (openssl rand -hex 32) so clients
+# must send "Authorization: Bearer <token>". Even then, keep this on a trusted/LAN
+# network: the endpoint is plain HTTP, so the token travels unencrypted. To restrict
+# host access to localhost only, change the port mapping to "127.0.0.1:3000:3000".
 #
 # Supply your *arr URLs and API keys via a .env file next to this compose file.
 
@@ -22,6 +23,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       MCP_PATH: /mcp
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
       # Sonarr
       SONARR_URL: ${SONARR_URL:-}
       SONARR_API_KEY: ${SONARR_API_KEY:-}

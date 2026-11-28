@@ -36,6 +36,7 @@ import {
 } from "./arr-client.js";
 import { trashClient, TrashService } from "./trash-client.js";
 import {
+  bearerTokenMatches,
   createRedactor,
   ToolArgumentError,
   validateServiceUrl,
@@ -98,6 +99,8 @@ const TRANSPORT_MODE = (process.env.MCP_TRANSPORT || "stdio").toLowerCase();
 const HTTP_HOST = process.env.HOST || "127.0.0.1";
 const HTTP_PORT = Number(process.env.PORT || "3000");
 const HTTP_PATH = process.env.MCP_PATH || "/mcp";
+// When set, HTTP requests to MCP_PATH need "Authorization: Bearer <token>".
+const HTTP_AUTH_TOKEN = (process.env.MCP_AUTH_TOKEN ?? "").trim();
 // ARR_READ_ONLY=true hides and refuses every tool that changes state.
 const READ_ONLY_MODE = /^(true|1)$/i.test(process.env.ARR_READ_ONLY ?? "");
 
@@ -3232,6 +3235,14 @@ function formatBytes(bytes: number): string {
 }
 
 async function startHttpServer() {
+  if (/\s/.test(HTTP_AUTH_TOKEN) || (process.env.MCP_AUTH_TOKEN && !HTTP_AUTH_TOKEN)) {
+    console.error("[mcp-arr] MCP_AUTH_TOKEN must not be blank or contain whitespace");
+    process.exit(1);
+  }
+  if (HTTP_AUTH_TOKEN && HTTP_AUTH_TOKEN.length < 32) {
+    console.error("[mcp-arr] Warning: MCP_AUTH_TOKEN is shorter than 32 characters. Generate a stronger one with: openssl rand -hex 32");
+  }
+
   const httpServer = createServer(async (req, res) => {
     if (!req.url) {
       res.statusCode = 400;
@@ -3247,7 +3258,9 @@ async function startHttpServer() {
         status: "ok",
         version: SERVER_VERSION,
         transport: "http",
-        configuredServices: configuredServices.map((service) => service.name),
+        ...(!HTTP_AUTH_TOKEN || bearerTokenMatches(req.headers.authorization, HTTP_AUTH_TOKEN)
+          ? { configuredServices: configuredServices.map((service) => service.name) }
+          : {}),
       }));
       return;
     }
@@ -3255,6 +3268,12 @@ async function startHttpServer() {
     if (requestUrl.pathname !== HTTP_PATH) {
       res.statusCode = 404;
       res.end("Not found");
+      return;
+    }
+
+    if (HTTP_AUTH_TOKEN && !bearerTokenMatches(req.headers.authorization, HTTP_AUTH_TOKEN)) {
+      res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="mcp-arr"', "Content-Type": "text/plain" });
+      res.end("Unauthorized");
       return;
     }
 
@@ -3291,7 +3310,10 @@ async function startHttpServer() {
     httpServer.listen(HTTP_PORT, HTTP_HOST, () => resolve());
   });
 
-  console.error(`*arr MCP server running over HTTP at http://${HTTP_HOST}:${HTTP_PORT}${HTTP_PATH}`);
+  console.error(`*arr MCP server running over HTTP at http://${HTTP_HOST}:${HTTP_PORT}${HTTP_PATH} (${HTTP_AUTH_TOKEN ? "bearer token required" : "no authentication"})`);
+  if (!HTTP_AUTH_TOKEN && !["127.0.0.1", "localhost", "::1"].includes(HTTP_HOST)) {
+    console.error(`[mcp-arr] Warning: ${HTTP_PATH} is reachable beyond localhost without authentication. Set MCP_AUTH_TOKEN to require a bearer token.`);
+  }
 }
 
 // Start the server

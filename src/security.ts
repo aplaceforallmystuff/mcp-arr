@@ -5,6 +5,7 @@
  * are checked here before any handler runs.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 /** Rejected tool arguments. The message is safe to return to the client. */
@@ -96,6 +97,15 @@ export function validateServiceUrl(envName: string, url: string): void {
   if (protocol !== "http:" && protocol !== "https:") {
     throw new Error(`${envName} must be a full http:// or https:// URL, for example http://localhost:8989`);
   }
+}
+
+/** True when an Authorization header carries exactly `token` as a bearer token. */
+export function bearerTokenMatches(header: string | undefined, token: string): boolean {
+  const presented = /^Bearer +(\S+)\s*$/i.exec(header ?? "")?.[1];
+  if (!presented) return false;
+  // Comparing equal-length digests keeps the timing from revealing the token or its length.
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(presented), digest(token));
 }
 
 /** Build a function that removes API keys from text sent back to the client. */
