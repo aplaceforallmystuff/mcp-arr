@@ -17,6 +17,7 @@ test("HTTP transport serves clients that omit the session header (stateless)", a
       MCP_TRANSPORT: "http",
       HOST: "127.0.0.1",
       PORT: port,
+      MCP_AUTH_TOKEN: "",
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -95,6 +96,12 @@ test("MCP_AUTH_TOKEN requires the bearer token on the MCP path only", async () =
     const allowed = await postMcp(port, list, undefined, "Bearer test-token");
     assert.equal(allowed.status, 200);
     assert.match(await allowed.text(), /"tools"/);
+    const publicHealth = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+    assert.equal(publicHealth.configuredServices, undefined);
+    const authedHealth = await (
+      await fetch(`http://127.0.0.1:${port}/health`, { headers: { Authorization: "Bearer test-token" } })
+    ).json();
+    assert.ok(Array.isArray(authedHealth.configuredServices));
   } finally {
     child.kill("SIGTERM");
     await once(child, "exit").catch(() => {});

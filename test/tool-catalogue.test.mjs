@@ -16,6 +16,7 @@ for (const configured of configurations) {
       MCP_PATH: "/mcp",
       HOST: "127.0.0.1",
       PORT: port,
+      MCP_AUTH_TOKEN: "",
     };
     // Never inherit real service configuration or contact a live *arr instance.
     // Listing tools only requires that a URL and API key are configured.
