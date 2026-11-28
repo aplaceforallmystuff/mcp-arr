@@ -782,7 +782,7 @@
   },
   {
     "name": "radarr_regrab",
-    "description": "DESTRUCTIVE when confirmed: replace a movie's current release in Radarr. Deletes the movie's file, marks its latest grab failed (blocklisting that release), then sends a MoviesSearch command. Without confirmed=true this is a dry run that only reports the plan; set confirmed=true only after the user approves that plan. If the movie has no grab in history, nothing is changed and a warning is returned.",
+    "description": "DESTRUCTIVE when confirmed: replace a movie's current release in Radarr. Deletes the movie's file, marks its latest grab failed (blocklisting that release), then sends a MoviesSearch command. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -794,6 +794,11 @@
         "confirmed": {
           "type": "boolean",
           "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
         }
       },
       "required": [
@@ -897,7 +902,7 @@
   },
   {
     "name": "sonarr_regrab",
-    "description": "DESTRUCTIVE when confirmed: replace a episode's current release in Sonarr. Deletes the episode's file, marks its latest grab failed (blocklisting that release), then sends a EpisodeSearch command. A multi-episode file is deleted for every episode it holds, and all of those episodes are searched. Without confirmed=true this is a dry run that only reports the plan; set confirmed=true only after the user approves that plan. If the episode has no grab in history, nothing is changed and a warning is returned.",
+    "description": "DESTRUCTIVE when confirmed: replace a episode's current release in Sonarr. Deletes the episode's file, marks its latest grab failed (blocklisting that release), then sends a EpisodeSearch command. A multi-episode file is deleted for every episode it holds, and all of those episodes are searched. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -909,6 +914,11 @@
         "confirmed": {
           "type": "boolean",
           "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
         }
       },
       "required": [
@@ -1012,7 +1022,7 @@
   },
   {
     "name": "lidarr_regrab",
-    "description": "DESTRUCTIVE when confirmed: replace a album's current release in Lidarr. Deletes the album's file, marks its latest grab failed (blocklisting that release), then sends a AlbumSearch command. Every track file of the album is deleted. Without confirmed=true this is a dry run that only reports the plan; set confirmed=true only after the user approves that plan. If the album has no grab in history, nothing is changed and a warning is returned.",
+    "description": "DESTRUCTIVE when confirmed: replace a album's current release in Lidarr. Deletes the album's file, marks its latest grab failed (blocklisting that release), then sends a AlbumSearch command. Every track file of the album is deleted. The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1024,6 +1034,11 @@
         "confirmed": {
           "type": "boolean",
           "description": "True only after the user approves the plan from a dry run; otherwise nothing is changed"
+        },
+        "expectedHistoryId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "grab.id from the approved dry run; required with confirmed=true"
         }
       },
       "required": [

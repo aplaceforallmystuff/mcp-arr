@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- Tools for replacing a bad release in Radarr, Sonarr and Lidarr: `{service}_get_history`, `{service}_mark_failed` (blocklists the release), `radarr_delete_movie_file` / `sonarr_delete_episode_file` / `lidarr_delete_track_file`, and `{service}_regrab`, which deletes the current file, marks the latest grab failed and searches again. The write tools require `confirmed=true` and are annotated as destructive; without it, `regrab` returns a dry-run plan. `regrab` changes nothing when there is no grab in history.
+- Tools for replacing a bad release in Radarr, Sonarr and Lidarr: `{service}_get_history`, `{service}_mark_failed` (blocklists the release), `radarr_delete_movie_file` / `sonarr_delete_episode_file` / `lidarr_delete_track_file`, and `{service}_regrab`, which deletes the current file, marks the latest grab failed and searches again. The write tools require `confirmed=true` and are annotated as destructive; without it, `regrab` returns a dry-run plan, and a confirmed call must pass that plan's `expectedHistoryId` or it is refused. `regrab` blocklists the grab the current file was imported from (matched by `downloadId`) and changes nothing when no grab matches.
 
 ### Fixed
 - `radarr_delete_queue_item` no longer reports an error after removing the item. Radarr answers `DELETE /queue/{id}` with an empty body, which the client tried to parse as JSON; empty responses are now accepted.

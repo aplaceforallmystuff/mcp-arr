@@ -537,12 +537,13 @@ function addReplaceReleaseTools(service: ReleaseService) {
     {
       name: `${service}_regrab`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-      description: `DESTRUCTIVE when confirmed: replace a ${unit}'s current release in ${display}. Deletes the ${unit}'s file, marks its latest grab failed (blocklisting that release), then sends a ${searchCommand} command.${multiFileNote} Without confirmed=true this is a dry run that only reports the plan; set confirmed=true only after the user approves that plan. If the ${unit} has no grab in history, nothing is changed and a warning is returned.`,
+      description: `DESTRUCTIVE when confirmed: replace a ${unit}'s current release in ${display}. Deletes the ${unit}'s file, marks its latest grab failed (blocklisting that release), then sends a ${searchCommand} command.${multiFileNote} The grab blocklisted is the one the current file was imported from. Without confirmed=true this is a dry run that only reports the plan; after the user approves it, call again with the confirmWith arguments from the dry run (confirmed=true and expectedHistoryId), and the call is refused if the plan changed. If no grab matches, nothing is changed and a warning is returned.`,
       inputSchema: {
         type: "object" as const,
         properties: {
           [idKey]: { type: "integer", minimum: 1, description: `${display} ${unit} ID` },
           confirmed: { type: "boolean", description: "True only after the user approves the plan from a dry run; otherwise nothing is changed" },
+          expectedHistoryId: { type: "integer", minimum: 1, description: "grab.id from the approved dry run; required with confirmed=true" },
         },
         required: [idKey],
       },
@@ -1466,8 +1467,6 @@ function parseLibrarySort(args: { sortBy?: unknown; sortDir?: unknown }): Librar
   return { sortBy, sortDir: sortDir ?? (sortBy === "dateAdded" ? "asc" : "desc") };
 }
 
-const GRABBED_EVENT = 1;
-
 function newestFirst(records: HistoryRecord[]): HistoryRecord[] {
   return [...records].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
 }
@@ -1555,32 +1554,52 @@ async function planRegrab(service: ReleaseService, id: number): Promise<RegrabPl
   }
 }
 
-async function runRegrab(service: ReleaseService, id: number, dryRun: boolean) {
-  const { display, unit, fileNoun, fileIdKey, searchCommand } = RELEASE_TARGETS[service];
+// Radarr and Sonarr record downloadFolderImported; Lidarr records per-track and per-download imports.
+const IMPORT_EVENTS = new Set(["downloadFolderImported", "trackFileImported", "downloadImported"]);
+
+async function runRegrab(service: ReleaseService, id: number, dryRun: boolean, expectedHistoryId?: number) {
+  const { display, unit, idKey, fileNoun, fileIdKey, searchCommand } = RELEASE_TARGETS[service];
   const plan = await planRegrab(service, id);
-  const grab = newestFirst(await getReleaseHistory(service, id, GRABBED_EVENT))[0];
+  const history = newestFirst(await getReleaseHistory(service, id));
+  const grabs = history.filter(r => r.eventType === "grabbed");
+  // With a file on disk, blocklist the grab it was imported from, matched by
+  // downloadId; the newest grab may be a different or still-running download.
+  const imported = history.find(r => IMPORT_EVENTS.has(r.eventType));
+  const grab = plan.files.length === 0
+    ? grabs[0]
+    : imported?.downloadId ? grabs.find(g => g.downloadId === imported.downloadId) : undefined;
   const warnings: string[] = [];
-  const report = {
+  const report: Record<string, unknown> = {
     dryRun,
     [unit]: plan.target,
     files: plan.files,
-    latestGrab: grab ? { id: grab.id, date: grab.date, sourceTitle: grab.sourceTitle } : null,
+    grab: grab ? { id: grab.id, date: grab.date, sourceTitle: grab.sourceTitle } : null,
     actions: [] as Array<Record<string, unknown>>,
     warnings,
   };
 
   if (!grab) {
-    warnings.push(`No grab found in ${display} history for this ${unit} (it may have been imported manually). Nothing was changed: without a blocklisted release, a new search could grab the same one again. Use ${service}_delete_${fileNoun} to delete the file on its own.`);
+    warnings.push(plan.files.length === 0
+      ? `No grab found in ${display} history for this ${unit}. Nothing was changed.`
+      : `No grab in ${display} history matches the file on disk (it may have been imported manually or from a download that is no longer in history). Nothing was changed: without blocklisting that release, a new search could grab it again. Use ${service}_delete_${fileNoun} to delete the file on its own.`);
     return jsonText(report);
   }
 
-  const fileDates = plan.files.map(f => Date.parse(f.dateAdded ?? "")).filter(Number.isFinite);
-  if (fileDates.length > 0 && Date.parse(grab.date) > Math.max(...fileDates)) {
-    warnings.push(`The latest grab is newer than the file on disk, so it may be a download still in the queue rather than the release being replaced. Check ${service}_get_queue first.`);
+  if (!dryRun && expectedHistoryId !== grab.id) {
+    warnings.push(expectedHistoryId === undefined
+      ? "confirmed=true needs expectedHistoryId from a dry run. Nothing was changed."
+      : `The plan changed since the dry run: the grab to blocklist is now ${grab.id}, not ${expectedHistoryId}. Nothing was changed; review this plan first.`);
+    return { ...jsonText({ ...report, dryRun: true }), isError: true };
+  }
+
+  const newer = grabs[0];
+  if (plan.files.length > 0 && newer && newer.id !== grab.id) {
+    warnings.push(`A newer grab exists (${newer.sourceTitle}); it may still be downloading. It is not touched; check ${service}_get_queue.`);
   }
   if (plan.files.length === 0) {
     warnings.push(`The ${unit} has no file on disk, so nothing will be deleted.`);
   }
+  if (dryRun) report.confirmWith = { [idKey]: id, confirmed: true, expectedHistoryId: grab.id };
 
   const steps: Array<{ action: Record<string, unknown>; run: () => Promise<unknown> }> = [
     ...plan.files.map(f => ({
@@ -1600,15 +1619,16 @@ async function runRegrab(service: ReleaseService, id: number, dryRun: boolean) {
     },
   ];
 
-  report.actions = steps.map(s => ({ ...s.action, status: dryRun ? "planned" : "not_run" }));
+  const actions = steps.map(s => ({ ...s.action, status: dryRun ? "planned" : "not_run" }));
+  report.actions = actions;
   if (dryRun) return jsonText(report);
 
   for (const [index, step] of steps.entries()) {
     try {
       const result = await step.run();
-      report.actions[index] = { ...report.actions[index], status: "done", ...(result as object | undefined) };
+      actions[index] = { ...actions[index], status: "done", ...(result as object | undefined) };
     } catch {
-      report.actions[index] = { ...report.actions[index], status: "failed" };
+      actions[index] = { ...actions[index], status: "failed" };
       return {
         ...jsonText({ ...report, error: "Service request failed partway through; steps marked done were applied. Check the service before retrying." }),
         isError: true,
@@ -2213,7 +2233,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "lidarr_regrab": {
         const service = name.split("_")[0] as ReleaseService;
         const input = args as Record<string, unknown>;
-        return await runRegrab(service, input[RELEASE_TARGETS[service].idKey] as number, input.confirmed !== true);
+        return await runRegrab(service, input[RELEASE_TARGETS[service].idKey] as number, input.confirmed !== true, input.expectedHistoryId as number | undefined);
       }
 
       case "sonarr_grab_release": {
