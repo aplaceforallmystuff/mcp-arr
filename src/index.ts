@@ -36,6 +36,7 @@ import {
 } from "./arr-client.js";
 import { trashClient, TrashService } from "./trash-client.js";
 import {
+  bearerTokenMatches,
   createRedactor,
   ToolArgumentError,
   validateServiceUrl,
@@ -98,6 +99,8 @@ const TRANSPORT_MODE = (process.env.MCP_TRANSPORT || "stdio").toLowerCase();
 const HTTP_HOST = process.env.HOST || "127.0.0.1";
 const HTTP_PORT = Number(process.env.PORT || "3000");
 const HTTP_PATH = process.env.MCP_PATH || "/mcp";
+// When set, HTTP requests to MCP_PATH need "Authorization: Bearer <token>".
+const HTTP_AUTH_TOKEN = process.env.MCP_AUTH_TOKEN || "";
 // ARR_READ_ONLY=true hides and refuses every tool that changes state.
 const READ_ONLY_MODE = /^(true|1)$/i.test(process.env.ARR_READ_ONLY ?? "");
 
@@ -3258,6 +3261,12 @@ async function startHttpServer() {
       return;
     }
 
+    if (HTTP_AUTH_TOKEN && !bearerTokenMatches(req.headers.authorization, HTTP_AUTH_TOKEN)) {
+      res.writeHead(401, { "WWW-Authenticate": 'Bearer realm="mcp-arr"', "Content-Type": "text/plain" });
+      res.end("Unauthorized");
+      return;
+    }
+
     // Stateless HTTP: a fresh server + transport per request, with no session
     // id issued (sessionIdGenerator: undefined). This lets MCP clients that do
     // not echo the Mcp-Session-Id header back — e.g. Claude Code — work. Using a
@@ -3291,7 +3300,10 @@ async function startHttpServer() {
     httpServer.listen(HTTP_PORT, HTTP_HOST, () => resolve());
   });
 
-  console.error(`*arr MCP server running over HTTP at http://${HTTP_HOST}:${HTTP_PORT}${HTTP_PATH}`);
+  console.error(`*arr MCP server running over HTTP at http://${HTTP_HOST}:${HTTP_PORT}${HTTP_PATH} (${HTTP_AUTH_TOKEN ? "bearer token required" : "no authentication"})`);
+  if (!HTTP_AUTH_TOKEN && !["127.0.0.1", "localhost", "::1"].includes(HTTP_HOST)) {
+    console.error(`[mcp-arr] Warning: ${HTTP_PATH} is reachable beyond localhost without authentication. Set MCP_AUTH_TOKEN to require a bearer token.`);
+  }
 }
 
 // Start the server

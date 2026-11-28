@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Optional `MCP_AUTH_TOKEN` for HTTP mode. When set, the MCP endpoint answers `401` unless the request carries `Authorization: Bearer <token>`; `/health` stays open. The server logs a warning when it listens beyond localhost without a token.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added

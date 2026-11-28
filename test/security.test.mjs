@@ -134,6 +134,15 @@ test("API keys are redacted from error text", async () => {
   assert.ok(!result.text.includes(DUMMY_KEY));
 });
 
+test("bearerTokenMatches accepts only the exact bearer token", async () => {
+  const { bearerTokenMatches } = await import("../dist/security.js");
+  assert.equal(bearerTokenMatches("Bearer s3cret", "s3cret"), true);
+  assert.equal(bearerTokenMatches("bearer s3cret", "s3cret"), true);
+  for (const header of [undefined, "", "s3cret", "Basic s3cret", "Bearer", "Bearer s3cre", "Bearer s3cret2", "Bearer s3cret extra"]) {
+    assert.equal(bearerTokenMatches(header, "s3cret"), false, String(header));
+  }
+});
+
 test("pathId accepts positive integers only", async () => {
   const { pathId } = await import("../dist/security.js");
   assert.equal(pathId(42), "42");

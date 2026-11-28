@@ -69,6 +69,13 @@ Environment variables for remote mode:
 - `HOST` to override the bind host (default `127.0.0.1`)
 - `PORT` to override the port (default `3000`)
 - `MCP_PATH` to override the MCP endpoint path (default `/mcp`)
+- `MCP_AUTH_TOKEN` to require `Authorization: Bearer <token>` on the MCP endpoint (default: no authentication). `/health` stays open. Generate one with `openssl rand -hex 32`, and set it whenever `HOST` is not `127.0.0.1`.
+
+With a token set, pass it as a header when registering the server, for example in Claude Code:
+
+```bash
+claude mcp add -s user --transport http arr http://your-host:3000/mcp --header "Authorization: Bearer your-token"
+```
 
 ### Docker
 
