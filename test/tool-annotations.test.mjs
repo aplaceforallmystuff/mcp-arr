@@ -14,6 +14,7 @@ const WRITE_TOOLS = [
   "sonarr_search_episode",
   "sonarr_refresh_series",
   "sonarr_add_series",
+  "sonarr_delete_queue_item",
   "radarr_search_movie",
   "radarr_search_movies",
   "radarr_refresh_movie",
@@ -23,6 +24,7 @@ const WRITE_TOOLS = [
   "lidarr_search_album",
   "lidarr_search_missing",
   "lidarr_add_artist",
+  "lidarr_delete_queue_item",
   "prowlarr_test_indexers",
 ];
 
