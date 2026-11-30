@@ -546,6 +546,30 @@ if (clients.sonarr) {
       },
     },
     {
+      name: "sonarr_delete_queue_item",
+      annotations: DELETES,
+      description: "Remove an item from the Sonarr download queue. Use sonarr_get_queue to find queue item IDs. Can optionally blocklist the release to prevent re-grabbing.",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          queueId: {
+            type: "integer",
+            minimum: 1,
+            description: "Queue item ID (from sonarr_get_queue)",
+          },
+          removeFromClient: {
+            type: "boolean",
+            description: "Also remove from download client (default: true)",
+          },
+          blocklist: {
+            type: "boolean",
+            description: "Add release to blocklist to prevent re-grabbing (default: false)",
+          },
+        },
+        required: ["queueId"],
+      },
+    },
+    {
       name: "sonarr_get_calendar",
       annotations: READ_ONLY,
       description: "Get upcoming TV episodes from Sonarr",
@@ -972,6 +996,30 @@ if (clients.lidarr) {
           },
         },
         required: [],
+      },
+    },
+    {
+      name: "lidarr_delete_queue_item",
+      annotations: DELETES,
+      description: "Remove an item from the Lidarr download queue. Use lidarr_get_queue to find queue item IDs. Can optionally blocklist the release to prevent re-grabbing.",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          queueId: {
+            type: "integer",
+            minimum: 1,
+            description: "Queue item ID (from lidarr_get_queue)",
+          },
+          removeFromClient: {
+            type: "boolean",
+            description: "Also remove from download client (default: true)",
+          },
+          blocklist: {
+            type: "boolean",
+            description: "Add release to blocklist to prevent re-grabbing (default: false)",
+          },
+        },
+        required: ["queueId"],
       },
     },
     {
@@ -1593,6 +1641,25 @@ async function getPaginatedQueue(
     hasMore: offset + items.length < totalRecords,
     nextOffset: offset + items.length < totalRecords ? offset + items.length : null,
     items,
+  };
+}
+
+type DeleteQueueItemArgs = { queueId: number; removeFromClient?: boolean; blocklist?: boolean };
+
+async function deleteQueueItem(client: QueueCapableClient, args: DeleteQueueItemArgs) {
+  const { queueId, removeFromClient = true, blocklist = false } = args;
+  await client.deleteQueueItem(queueId, { removeFromClient, blocklist });
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        success: true,
+        message: `Removed queue item ${queueId}${blocklist ? ' and added to blocklist' : ''}`,
+        queueId,
+        removedFromClient: removeFromClient,
+        blocklisted: blocklist,
+      }, null, 2),
+    }],
   };
 }
 
@@ -2229,6 +2296,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return jsonText(await getPaginatedQueue(clients.sonarr, args as { limit?: number; offset?: number }));
       }
 
+      case "sonarr_delete_queue_item": {
+        if (!clients.sonarr) throw new Error("Sonarr not configured");
+        return deleteQueueItem(clients.sonarr, args as DeleteQueueItemArgs);
+      }
+
       case "sonarr_get_calendar": {
         if (!clients.sonarr) throw new Error("Sonarr not configured");
         const days = (args as { days?: number })?.days || 7;
@@ -2545,22 +2617,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case "radarr_delete_queue_item": {
         if (!clients.radarr) throw new Error("Radarr not configured");
-        const { queueId, removeFromClient = true, blocklist = false } = args as {
-          queueId: number; removeFromClient?: boolean; blocklist?: boolean;
-        };
-        await clients.radarr.deleteQueueItem(queueId, { removeFromClient, blocklist });
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              success: true,
-              message: `Removed queue item ${queueId}${blocklist ? ' and added to blocklist' : ''}`,
-              queueId,
-              removedFromClient: removeFromClient,
-              blocklisted: blocklist,
-            }, null, 2),
-          }],
-        };
+        return deleteQueueItem(clients.radarr, args as DeleteQueueItemArgs);
       }
 
       case "radarr_search_movies": {
@@ -2629,6 +2686,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "lidarr_get_queue": {
         if (!clients.lidarr) throw new Error("Lidarr not configured");
         return jsonText(await getPaginatedQueue(clients.lidarr, args as { limit?: number; offset?: number }));
+      }
+
+      case "lidarr_delete_queue_item": {
+        if (!clients.lidarr) throw new Error("Lidarr not configured");
+        return deleteQueueItem(clients.lidarr, args as DeleteQueueItemArgs);
       }
 
       case "lidarr_get_albums": {

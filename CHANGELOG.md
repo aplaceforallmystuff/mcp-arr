@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `sonarr_delete_queue_item` and `lidarr_delete_queue_item`, matching `radarr_delete_queue_item`. `deleteQueueItem` moves from the Radarr client to the base client, since all three services share the `/queue/{id}` endpoint.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added

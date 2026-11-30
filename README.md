@@ -314,6 +314,7 @@ Inspect existing episode and movie files with paginated summary or full MediaInf
 | `sonarr_get_root_folders` | Get available root folders for adding series |
 | `sonarr_get_quality_profiles` | Get available quality profiles for adding series |
 | `sonarr_get_queue` | View current download queue with `limit` and `offset` pagination |
+| `sonarr_delete_queue_item` | Remove an item from the download queue (optionally blocklist the release) |
 | `sonarr_get_calendar` | See upcoming episodes |
 | `sonarr_get_episodes` | List episodes for a series (shows missing vs available) |
 | `sonarr_search_missing` | Trigger search for all missing episodes in a series |
@@ -348,6 +349,7 @@ Inspect existing episode and movie files with paginated summary or full MediaInf
 | `lidarr_get_quality_profiles` | Get available quality profiles for adding artists |
 | `lidarr_get_metadata_profiles` | Get available metadata profiles for adding artists |
 | `lidarr_get_queue` | View current download queue with `limit` and `offset` pagination |
+| `lidarr_delete_queue_item` | Remove an item from the download queue (optionally blocklist the release) |
 | `lidarr_get_albums` | List albums for an artist (shows missing vs available) |
 | `lidarr_search_album` | Trigger search for a specific album |
 | `lidarr_search_missing` | Trigger search for all missing albums for an artist |

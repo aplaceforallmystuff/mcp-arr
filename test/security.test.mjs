@@ -68,9 +68,11 @@ test("a path-traversal queueId is rejected before any request", async () => {
 
 test("a valid queueId still reaches the queue endpoint", async () => {
   const client = await connect();
-  const result = await call(client, "radarr_delete_queue_item", { queueId: 5 });
-  assert.notEqual(result.isError, true, result.text);
-  assert.deepEqual(result.requests, ["DELETE /api/v3/queue/5?removeFromClient=true"]);
+  for (const [service, api] of [["sonarr", "v3"], ["radarr", "v3"], ["lidarr", "v1"]]) {
+    const result = await call(client, `${service}_delete_queue_item`, { queueId: 5 });
+    assert.notEqual(result.isError, true, result.text);
+    assert.deepEqual(result.requests, [`DELETE /api/${api}/queue/5?removeFromClient=true`], service);
+  }
 });
 
 test("invalid arguments are rejected before any request", async () => {
@@ -84,6 +86,8 @@ test("invalid arguments are rejected before any request", async () => {
     ["radarr_refresh_movie", { movieId: 2 ** 53 }],
     ["radarr_refresh_movie", {}],
     ["radarr_delete_queue_item", { queueId: 5, blocklist: "false" }],
+    ["sonarr_delete_queue_item", { queueId: "../downloadclient/5" }],
+    ["lidarr_delete_queue_item", { queueId: 0 }],
     ["sonarr_search_episode", { episodeIds: [1, "../tag/1"] }],
     ["sonarr_get_episode_files", { seriesId: 1, fields: "everything" }],
     ["sonarr_get_episode_releases", { episodeId: 1, limit: 101 }],
