@@ -119,10 +119,54 @@ const services: ServiceConfig[] = [
 // Check which services are configured
 const configuredServices = services.filter(s => s.url && s.apiKey);
 
+// Additional named instances of a service, e.g. a 4K Radarr alongside the main
+// one: {SERVICE}_{NAME}_URL plus {SERVICE}_{NAME}_API_KEY (RADARR_4K_URL,
+// RADARR_4K_API_KEY). The unnamed SERVICE_URL instance is called "default".
+// Service tools gain an optional `instance` argument when a service has more
+// than one instance; leaving it out uses the default instance.
+const ARR_SERVICES: readonly ArrService[] = ['sonarr', 'radarr', 'lidarr', 'prowlarr'];
+const DEFAULT_INSTANCE = 'default';
+const INSTANCE_URL_ENV = /^(SONARR|RADARR|LIDARR|PROWLARR)_([A-Z0-9]+)_URL$/;
+
+interface InstanceConfig {
+  service: ArrService;
+  instance: string;
+  envPrefix: string;
+  url: string;
+  apiKey: string;
+}
+
+const namedInstances: InstanceConfig[] = [];
+for (const [key, url] of Object.entries(process.env)) {
+  const match = INSTANCE_URL_ENV.exec(key);
+  if (!match || !url) continue;
+  const envPrefix = `${match[1]}_${match[2]}`;
+  const service = match[1].toLowerCase() as ArrService;
+  const instance = match[2].toLowerCase();
+  const apiKey = process.env[`${envPrefix}_API_KEY`];
+  if (instance === DEFAULT_INSTANCE) {
+    console.error(`[mcp-arr] ${envPrefix}_URL: "${DEFAULT_INSTANCE}" is reserved for ${match[1]}_URL; skipping`);
+    continue;
+  }
+  if (!apiKey) {
+    console.error(`[mcp-arr] ${envPrefix}_URL is set without ${envPrefix}_API_KEY; skipping that instance`);
+    continue;
+  }
+  if (!configuredServices.some(s => s.name === service)) {
+    console.error(`[mcp-arr] ${envPrefix}_URL needs ${match[1]}_URL and ${match[1]}_API_KEY for the default instance; skipping`);
+    continue;
+  }
+  namedInstances.push({ service, instance, envPrefix, url, apiKey });
+}
+namedInstances.sort((a, b) => a.service.localeCompare(b.service) || a.instance.localeCompare(b.instance));
+
 // Stop on a malformed service URL before any request can echo it with a key.
-for (const service of configuredServices) {
+for (const [envName, url] of [
+  ...configuredServices.map(s => [`${s.name.toUpperCase()}_URL`, s.url!] as const),
+  ...namedInstances.map(i => [`${i.envPrefix}_URL`, i.url] as const),
+]) {
   try {
-    validateServiceUrl(`${service.name.toUpperCase()}_URL`, service.url!);
+    validateServiceUrl(envName, url);
   } catch (error) {
     console.error(`[mcp-arr] ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
@@ -130,7 +174,10 @@ for (const service of configuredServices) {
 }
 
 // Removes configured API keys from error text returned to clients.
-const redact = createRedactor(configuredServices.map(s => s.apiKey));
+const redact = createRedactor([
+  ...configuredServices.map(s => s.apiKey),
+  ...namedInstances.map(i => i.apiKey),
+]);
 
 function errorText(error: unknown): string {
   return redact(error instanceof Error ? error.message : String(error));
@@ -144,22 +191,56 @@ const clients: {
   prowlarr?: ProwlarrClient;
 } = {};
 
-for (const service of configuredServices) {
-  const config = { url: service.url!, apiKey: service.apiKey! };
-  switch (service.name) {
+type ClientSet = typeof clients;
+
+function createClient(service: ArrService, config: { url: string; apiKey: string }): ClientSet[ArrService] {
+  switch (service) {
     case 'sonarr':
-      clients.sonarr = new SonarrClient(config);
-      break;
+      return new SonarrClient(config);
     case 'radarr':
-      clients.radarr = new RadarrClient(config);
-      break;
+      return new RadarrClient(config);
     case 'lidarr':
-      clients.lidarr = new LidarrClient(config);
-      break;
+      return new LidarrClient(config);
     case 'prowlarr':
-      clients.prowlarr = new ProwlarrClient(config);
-      break;
+      return new ProwlarrClient(config);
   }
+}
+
+for (const service of configuredServices) {
+  (clients as Record<ArrService, ClientSet[ArrService]>)[service.name] =
+    createClient(service.name, { url: service.url!, apiKey: service.apiKey! });
+}
+
+// Clients for the named instances, keyed "service:instance".
+const instanceClients = new Map<string, ClientSet[ArrService]>();
+for (const i of namedInstances) {
+  instanceClients.set(`${i.service}:${i.instance}`, createClient(i.service, { url: i.url, apiKey: i.apiKey }));
+}
+
+/** Instance names for a service, default first; empty when it is not configured. */
+function instanceNames(service: ArrService): string[] {
+  if (!clients[service]) return [];
+  return [DEFAULT_INSTANCE, ...namedInstances.filter(i => i.service === service).map(i => i.instance)];
+}
+
+/** The service a tool belongs to, from its {service}_{action} name. */
+function toolService(toolName: string): ArrService | undefined {
+  const prefix = toolName.split('_')[0];
+  return (ARR_SERVICES as readonly string[]).includes(prefix) ? prefix as ArrService : undefined;
+}
+
+/**
+ * The clients a tool call should use: the defaults, with the tool's own
+ * service swapped for the requested named instance.
+ */
+function selectClients(service: ArrService | undefined, instance: unknown): ClientSet {
+  if (instance === undefined || instance === DEFAULT_INSTANCE) return clients;
+  if (!service) throw new ToolArgumentError('instance applies only to sonarr_, radarr_, lidarr_ and prowlarr_ tools');
+  const client = instanceClients.get(`${service}:${String(instance)}`);
+  if (!client) {
+    throw new ToolArgumentError(`Unknown ${service} instance "${String(instance)}". Configured: ${instanceNames(service).join(', ') || 'none'}`);
+  }
+  return { ...clients, [service]: client };
 }
 
 // Tool annotations (MCP ToolAnnotations hints). Every tool declares one of
@@ -1596,6 +1677,26 @@ async function getPaginatedQueue(
   };
 }
 
+// Offer an `instance` argument on every tool of a service that has named
+// instances. Runs once, after every tool has been registered.
+for (const tool of TOOLS) {
+  const service = toolService(tool.name);
+  if (!service) continue;
+  const names = instanceNames(service);
+  if (names.length < 2) continue;
+  tool.inputSchema = {
+    ...tool.inputSchema,
+    properties: {
+      ...(tool.inputSchema.properties ?? {}),
+      instance: {
+        type: "string",
+        enum: names,
+        description: `Which ${service} instance to use. Omit for "${DEFAULT_INSTANCE}". Configured: ${names.join(', ')}`,
+      },
+    },
+  };
+}
+
 // Registers the MCP request handlers on a server instance. Called by
 // buildServer() for every server created (one per HTTP request, plus the
 // module-level stdio instance).
@@ -1607,10 +1708,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 
 // Handle tool calls
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments: args } = request.params;
+  const { name, arguments: requestArgs } = request.params;
 
   if (
-    toolInputElementCount(args, MAX_TOOL_INPUT_ELEMENTS) > MAX_TOOL_INPUT_ELEMENTS
+    toolInputElementCount(requestArgs, MAX_TOOL_INPUT_ELEMENTS) > MAX_TOOL_INPUT_ELEMENTS
   ) {
     throw new McpError(
       ErrorCode.InvalidParams,
@@ -1625,8 +1726,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   try {
     if (tool) {
-      validateToolArgs(tool, (args ?? {}) as Record<string, unknown>);
+      validateToolArgs(tool, (requestArgs ?? {}) as Record<string, unknown>);
     }
+
+    // `instance` picks which configured instance of the tool's service to
+    // use. It is removed before the handlers see the arguments, and the
+    // clients below shadow the module-level defaults for this call only.
+    const { instance, ...args } = (requestArgs ?? {}) as Record<string, unknown>;
+    const clients = selectClients(toolService(name), instance);
 
     switch (name) {
       case "search": {
@@ -1661,6 +1768,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               connected: false,
               error: errorText(error),
             };
+          }
+        }
+        // Named instances are reported as "service:instance"
+        for (const i of namedInstances) {
+          const key = `${i.service}:${i.instance}`;
+          try {
+            const status = await instanceClients.get(key)!.getStatus();
+            statuses[key] = { configured: true, connected: true, version: status.version, appName: status.appName };
+          } catch (error) {
+            statuses[key] = { configured: true, connected: false, error: errorText(error) };
           }
         }
         // Add unconfigured services
@@ -3248,6 +3365,7 @@ async function startHttpServer() {
         version: SERVER_VERSION,
         transport: "http",
         configuredServices: configuredServices.map((service) => service.name),
+        instances: Object.fromEntries(configuredServices.map((service) => [service.name, instanceNames(service.name)])),
       }));
       return;
     }

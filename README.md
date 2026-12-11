@@ -205,6 +205,16 @@ Add to `~/.claude.json`:
 
 **Read-only mode**: set `ARR_READ_ONLY=true` to hide every tool that changes state (searches, refreshes, adds, updates, deletes, release grabs and manual imports) from `tools/list` and refuse calls to them. A tool counts as read-only when its `readOnlyHint` annotation is `true`.
 
+**Multiple instances**: to run a second copy of a service (a 4K Radarr, an anime Sonarr), add `{SERVICE}_{NAME}_URL` and `{SERVICE}_{NAME}_API_KEY` alongside the default `SERVICE_URL` and `SERVICE_API_KEY`. `NAME` is letters and digits and becomes the instance name in lower case:
+
+```bash
+RADARR_URL=http://localhost:7878        RADARR_API_KEY=...      # instance "default"
+RADARR_4K_URL=http://localhost:7879     RADARR_4K_API_KEY=...   # instance "4k"
+SONARR_ANIME_URL=http://localhost:8990  SONARR_ANIME_API_KEY=... # instance "anime" (needs SONARR_URL too)
+```
+
+Every tool of a service with more than one instance then accepts an optional `instance` argument (`"default"`, `"4k"`, ...). Leaving it out uses the default instance, so existing prompts keep working. `arr_status` reports named instances as `radarr:4k`. The cross-service `search`, `fetch` and `arr_search_all` tools use the default instances only.
+
 ## ChatGPT / Remote MCP
 
 To use `mcp-arr` with ChatGPT, run the server in remote HTTP mode on a reachable host and connect ChatGPT to the `/mcp` endpoint.
