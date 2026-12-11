@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Multiple instances of a service, such as a 4K Radarr or an anime Sonarr next to the main one. Configure each extra instance with `{SERVICE}_{NAME}_URL` and `{SERVICE}_{NAME}_API_KEY` (for example `RADARR_4K_URL`, `RADARR_4K_API_KEY`). Every tool of that service then takes an optional `instance` argument (`default` or a configured name); omitting it uses the `SERVICE_URL` instance, so single-instance setups and existing calls are unchanged. `arr_status` reports each named instance as `service:name`, and `/health` lists the instances. Named instances' API keys are redacted like the default ones. The cross-service `search`, `fetch` and `arr_search_all` tools still use the default instances.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added
