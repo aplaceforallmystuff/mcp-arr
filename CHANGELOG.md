@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `sonarr_get_library_report` and `radarr_get_library_report`: one-call library summaries. Sonarr: series by status, type and monitoring, complete vs. incomplete, episodes on disk and missing, total size and the size held by unmonitored series, plus the monitored series missing the most episodes and the largest series. Radarr: movies by status and monitoring, on disk, missing and missing-but-available, files by resolution and quality, total size, the largest movies and the most recently added movies that are missing and available. `top` (1-50, default 10) sizes the ranked lists.
+- `sonarr_get_wanted_missing`, `sonarr_get_cutoff_unmet`, `radarr_get_wanted_missing` and `radarr_get_cutoff_unmet`: the Wanted > Missing and Wanted > Cutoff Unmet lists, monitored items only, with `limit`/`offset` pagination over the API's own paging. Sonarr entries include the series and, for cutoff, the current quality; Radarr entries include the quality profile name.
+
 ## [1.9.0] - 2026-11-15
 
 ### Added

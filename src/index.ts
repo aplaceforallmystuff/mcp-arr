@@ -33,6 +33,8 @@ import {
   ProwlarrClient,
   ArrService,
   ArrValidationError,
+  WantedKind,
+  WantedPage,
 } from "./arr-client.js";
 import { trashClient, TrashService } from "./trash-client.js";
 import {
@@ -1353,6 +1355,70 @@ function jsonText(data: unknown) {
   };
 }
 
+// Library reports and Wanted lists (Sonarr and Radarr)
+const REPORT_TOP = {
+  type: "integer",
+  minimum: 1,
+  maximum: 50,
+  description: "How many entries each ranked list holds (default: 10, max: 50)",
+};
+const WANTED_PAGING = {
+  limit: {
+    type: "integer",
+    minimum: 0,
+    description: "Maximum number of items to return (default: 25, max: 100)",
+  },
+  offset: {
+    type: "integer",
+    minimum: 0,
+    description: "Number of items to skip before returning results (default: 0)",
+  },
+};
+if (clients.sonarr) {
+  TOOLS.push(
+    {
+      name: "sonarr_get_library_report",
+      annotations: READ_ONLY,
+      description: "One-call summary of the whole Sonarr library: series counts by status, type and monitoring, episodes on disk and missing, total size, the monitored series missing the most episodes, and the largest series. Use sonarr_get_wanted_missing for the missing episodes themselves.",
+      inputSchema: { type: "object" as const, properties: { top: REPORT_TOP }, required: [] },
+    },
+    {
+      name: "sonarr_get_wanted_missing",
+      annotations: READ_ONLY,
+      description: "Sonarr's Wanted > Missing list: monitored episodes that have aired but have no file, newest first. Paginated with limit and offset; total is the full count.",
+      inputSchema: { type: "object" as const, properties: { ...WANTED_PAGING }, required: [] },
+    },
+    {
+      name: "sonarr_get_cutoff_unmet",
+      annotations: READ_ONLY,
+      description: "Sonarr's Wanted > Cutoff Unmet list: monitored episodes whose file is below the quality profile's cutoff, newest first, with the current quality. Paginated with limit and offset; total is the full count.",
+      inputSchema: { type: "object" as const, properties: { ...WANTED_PAGING }, required: [] },
+    },
+  );
+}
+if (clients.radarr) {
+  TOOLS.push(
+    {
+      name: "radarr_get_library_report",
+      annotations: READ_ONLY,
+      description: "One-call summary of the whole Radarr library: movie counts by status and monitoring, how many are on disk, missing and missing-but-available, files by quality and resolution, total size, the largest movies, and the most recently added movies that are missing and available. Use radarr_get_wanted_missing for the full missing list.",
+      inputSchema: { type: "object" as const, properties: { top: REPORT_TOP }, required: [] },
+    },
+    {
+      name: "radarr_get_wanted_missing",
+      annotations: READ_ONLY,
+      description: "Radarr's Wanted > Missing list: monitored movies without a file, by title, with availability and quality profile. Paginated with limit and offset; total is the full count.",
+      inputSchema: { type: "object" as const, properties: { ...WANTED_PAGING }, required: [] },
+    },
+    {
+      name: "radarr_get_cutoff_unmet",
+      annotations: READ_ONLY,
+      description: "Radarr's Wanted > Cutoff Unmet list: monitored movies whose file is below the quality profile's cutoff, by title, with the quality profile and size on disk. Paginated with limit and offset; total is the full count.",
+      inputSchema: { type: "object" as const, properties: { ...WANTED_PAGING }, required: [] },
+    },
+  );
+}
+
 // Derived from the annotations, so a new write tool cannot be missed. A tool
 // without an explicit readOnlyHint: true counts as a write tool.
 function isReadOnlyTool(tool: Tool): boolean {
@@ -2202,6 +2268,128 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }, null, 2),
           }],
         };
+      }
+
+      case "sonarr_get_library_report": {
+        if (!clients.sonarr) throw new Error("Sonarr not configured");
+        const top = reportTop(args as { top?: number });
+        const all = await clients.sonarr.getSeries();
+        const stats = (s: (typeof all)[number]) => s.statistics ?? { episodeFileCount: 0, episodeCount: 0, totalEpisodeCount: 0, sizeOnDisk: 0, seasonCount: 0, percentOfEpisodes: 0 };
+        const monitored = all.filter(s => s.monitored);
+        const sum = (items: typeof all, f: (s: (typeof all)[number]) => number) => items.reduce((n, s) => n + f(s), 0);
+        return jsonText({
+          series: {
+            total: all.length,
+            monitored: monitored.length,
+            unmonitored: all.length - monitored.length,
+            complete: monitored.filter(s => stats(s).episodeCount > 0 && seriesMissing(s) === 0).length,
+            withMissing: monitored.filter(s => seriesMissing(s) > 0).length,
+            byStatus: countBy(all, s => s.status),
+            byType: countBy(all, s => s.seriesType),
+          },
+          episodes: {
+            onDisk: sum(all, s => stats(s).episodeFileCount),
+            missingMonitored: sum(all, seriesMissing),
+          },
+          size: {
+            total: formatBytes(sum(all, s => stats(s).sizeOnDisk)),
+            unmonitoredSeries: formatBytes(sum(all.filter(s => !s.monitored), s => stats(s).sizeOnDisk)),
+          },
+          mostMissing: [...monitored]
+            .filter(s => seriesMissing(s) > 0)
+            .sort((a, b) => seriesMissing(b) - seriesMissing(a))
+            .slice(0, top)
+            .map(s => ({ id: s.id, title: s.title, status: s.status, missing: seriesMissing(s), episodes: `${stats(s).episodeFileCount}/${stats(s).episodeCount}` })),
+          largest: [...all]
+            .sort((a, b) => stats(b).sizeOnDisk - stats(a).sizeOnDisk)
+            .slice(0, top)
+            .map(s => ({ id: s.id, title: s.title, sizeOnDisk: formatBytes(stats(s).sizeOnDisk), episodes: stats(s).episodeFileCount, monitored: s.monitored })),
+          note: "missingMonitored counts aired, monitored episodes without a file in monitored series. Sonarr's Wanted > Missing (sonarr_get_wanted_missing) is the authoritative list.",
+        });
+      }
+
+      case "sonarr_get_wanted_missing":
+      case "sonarr_get_cutoff_unmet": {
+        if (!clients.sonarr) throw new Error("Sonarr not configured");
+        const sonarr = clients.sonarr;
+        const kind: WantedKind = name === "sonarr_get_cutoff_unmet" ? "cutoff" : "missing";
+        const { records, ...window } = await getWantedWindow((page, size) => sonarr.getWantedEpisodes(kind, page, size), args as { limit?: number; offset?: number });
+        return jsonText({
+          ...window,
+          episodes: records.map(e => ({
+            episodeId: e.id,
+            seriesId: e.seriesId,
+            series: e.series?.title,
+            season: e.seasonNumber,
+            episode: e.episodeNumber,
+            title: e.title,
+            airDate: e.airDateUtc ?? e.airDate,
+            ...(kind === "cutoff" ? { currentQuality: e.episodeFile?.quality?.quality?.name } : {}),
+          })),
+        });
+      }
+
+      case "radarr_get_library_report": {
+        if (!clients.radarr) throw new Error("Radarr not configured");
+        const top = reportTop(args as { top?: number });
+        const all = await clients.radarr.getMovies();
+        const monitored = all.filter(m => m.monitored);
+        const missing = monitored.filter(m => !m.hasFile);
+        const missingAvailable = missing.filter(m => m.isAvailable);
+        const withFiles = all.filter(m => m.hasFile && m.movieFile);
+        const resolution = (m: (typeof all)[number]) => {
+          const r = m.movieFile?.quality?.quality?.resolution;
+          return r ? `${r}p` : undefined;
+        };
+        return jsonText({
+          movies: {
+            total: all.length,
+            monitored: monitored.length,
+            unmonitored: all.length - monitored.length,
+            onDisk: all.filter(m => m.hasFile).length,
+            missing: missing.length,
+            missingAvailable: missingAvailable.length,
+            byStatus: countBy(all, m => m.status),
+          },
+          files: {
+            byResolution: countBy(withFiles, resolution),
+            byQuality: countBy(withFiles, m => m.movieFile?.quality?.quality?.name),
+          },
+          size: { total: formatBytes(all.reduce((n, m) => n + (m.sizeOnDisk || 0), 0)) },
+          largest: [...all]
+            .sort((a, b) => (b.sizeOnDisk || 0) - (a.sizeOnDisk || 0))
+            .slice(0, top)
+            .map(m => ({ id: m.id, title: m.title, year: m.year, sizeOnDisk: formatBytes(m.sizeOnDisk || 0), quality: m.movieFile?.quality?.quality?.name })),
+          recentMissingAvailable: [...missingAvailable]
+            .sort((a, b) => String(b.added ?? '').localeCompare(String(a.added ?? '')))
+            .slice(0, top)
+            .map(m => ({ id: m.id, title: m.title, year: m.year, added: m.added })),
+          note: "missing counts monitored movies without a file; missingAvailable is the subset Radarr considers released by its minimum availability. Radarr's Wanted > Missing (radarr_get_wanted_missing) is the authoritative list.",
+        });
+      }
+
+      case "radarr_get_wanted_missing":
+      case "radarr_get_cutoff_unmet": {
+        if (!clients.radarr) throw new Error("Radarr not configured");
+        const radarr = clients.radarr;
+        const kind: WantedKind = name === "radarr_get_cutoff_unmet" ? "cutoff" : "missing";
+        const [{ records, ...window }, profiles] = await Promise.all([
+          getWantedWindow((page, size) => radarr.getWantedMovies(kind, page, size), args as { limit?: number; offset?: number }),
+          qualityProfileNames(radarr),
+        ]);
+        return jsonText({
+          ...window,
+          movies: records.map(m => ({
+            movieId: m.id,
+            title: m.title,
+            year: m.year,
+            status: m.status,
+            qualityProfile: profiles.get(m.qualityProfileId) ?? m.qualityProfileId,
+            ...(kind === "missing"
+              ? { isAvailable: m.isAvailable, minimumAvailability: m.minimumAvailability }
+              : { sizeOnDisk: formatBytes(m.sizeOnDisk || 0) }),
+          })),
+        });
       }
 
       case "sonarr_search": {
@@ -3223,6 +3411,59 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 }
 
 // Helper function to format bytes
+/**
+ * Reads one offset/limit window of a Wanted list. The API pages by
+ * page/pageSize, so a window that straddles two pages costs two requests.
+ */
+async function getWantedWindow<T>(
+  fetchPage: (page: number, pageSize: number) => Promise<WantedPage<T>>,
+  args: { limit?: number; offset?: number } | undefined,
+): Promise<{ total: number; offset: number; limit: number; returned: number; hasMore: boolean; nextOffset: number | null; records: T[] }> {
+  const limit = Math.min(Math.max(Math.floor(args?.limit ?? 25), 1), 100);
+  const offset = Math.max(Math.floor(args?.offset ?? 0), 0);
+  const page = Math.floor(offset / limit) + 1;
+  const skip = offset - (page - 1) * limit;
+  const first = await fetchPage(page, limit);
+  let records = first.records;
+  if (skip > 0 && page * limit < first.totalRecords) {
+    records = records.concat((await fetchPage(page + 1, limit)).records);
+  }
+  records = records.slice(skip, skip + limit);
+  const hasMore = offset + records.length < first.totalRecords;
+  return {
+    total: first.totalRecords,
+    offset,
+    limit,
+    returned: records.length,
+    hasMore,
+    nextOffset: hasMore ? offset + records.length : null,
+    records,
+  };
+}
+
+function countBy<T>(items: T[], key: (item: T) => string | undefined): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const item of items) {
+    const k = key(item) || 'unknown';
+    counts[k] = (counts[k] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function reportTop(args: { top?: number } | undefined): number {
+  return Math.min(Math.max(Math.floor(args?.top ?? 10), 1), 50);
+}
+
+/** Missing monitored episodes of a monitored series, as Sonarr counts them. */
+function seriesMissing(s: { monitored: boolean; statistics?: { episodeCount: number; episodeFileCount: number } }): number {
+  if (!s.monitored || !s.statistics) return 0;
+  return Math.max(0, s.statistics.episodeCount - s.statistics.episodeFileCount);
+}
+
+async function qualityProfileNames(client: { getQualityProfiles(): Promise<Array<{ id: number; name: string }>> }): Promise<Map<number, string>> {
+  return new Map((await client.getQualityProfiles()).map(p => [p.id, p.name]));
+}
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;

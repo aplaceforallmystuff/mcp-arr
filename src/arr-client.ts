@@ -467,6 +467,18 @@ function isPreferenceRejection(reason: string): boolean {
     /^Existing file meets cutoff: (?:Remux|Bluray|WEBDL|WEBRip|HDTV)-(?:720p|1080p|2160p)$/.test(reason);
 }
 
+export type WantedKind = 'missing' | 'cutoff';
+
+export interface WantedPage<T> {
+  page: number;
+  pageSize: number;
+  totalRecords: number;
+  records: T[];
+}
+
+/** An episode from Sonarr's Wanted lists, with its series and (for cutoff) its file. */
+export type WantedEpisode = Episode & { series?: Pick<Series, 'id' | 'title' | 'year'> };
+
 export class ArrClient {
   private config: ArrConfig;
   private serviceName: ArrService;
@@ -509,6 +521,15 @@ export class ArrClient {
    */
   async getStatus(): Promise<SystemStatus> {
     return this.request<SystemStatus>('/system/status');
+  }
+
+  /**
+   * One page of a Wanted list: monitored items that are missing, or whose
+   * file is below the quality profile's cutoff.
+   */
+  protected async getWantedPage<T>(kind: WantedKind, page: number, pageSize: number, params: Record<string, string> = {}): Promise<WantedPage<T>> {
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize), monitored: 'true', ...params });
+    return this.request<WantedPage<T>>(`/wanted/${kind}?${query}`);
   }
 
   /**
@@ -660,6 +681,18 @@ export class SonarrClient extends ArrClient {
    */
   async getSeries(): Promise<Series[]> {
     return this['request']<Series[]>('/series');
+  }
+
+  /**
+   * Monitored episodes that are missing or below cutoff, newest air date first
+   */
+  async getWantedEpisodes(kind: WantedKind, page: number, pageSize: number): Promise<WantedPage<WantedEpisode>> {
+    return this.getWantedPage<WantedEpisode>(kind, page, pageSize, {
+      includeSeries: 'true',
+      includeEpisodeFile: kind === 'cutoff' ? 'true' : 'false',
+      sortKey: 'episodes.airDateUtc',
+      sortDirection: 'descending',
+    });
   }
 
   /**
@@ -854,6 +887,16 @@ export class RadarrClient extends ArrClient {
    */
   async getMovies(): Promise<Movie[]> {
     return this['request']<Movie[]>('/movie');
+  }
+
+  /**
+   * Monitored movies that are missing or below cutoff, by title
+   */
+  async getWantedMovies(kind: WantedKind, page: number, pageSize: number): Promise<WantedPage<Movie>> {
+    return this.getWantedPage<Movie>(kind, page, pageSize, {
+      sortKey: 'movieMetadata.sortTitle',
+      sortDirection: 'ascending',
+    });
   }
 
   /**
