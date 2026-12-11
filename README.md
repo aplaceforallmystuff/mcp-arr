@@ -308,6 +308,9 @@ Inspect existing episode and movie files with paginated summary or full MediaInf
 
 | Tool | Description |
 |------|-------------|
+| `sonarr_get_library_report` | Library summary: series by status and type, episodes on disk and missing, size, most-missing and largest series |
+| `sonarr_get_wanted_missing` | Wanted > Missing: monitored aired episodes without a file, newest first, paginated |
+| `sonarr_get_cutoff_unmet` | Wanted > Cutoff Unmet: monitored episodes below the profile cutoff, with current quality, paginated |
 | `sonarr_get_series` | List TV series in your library, optionally sorted by date added or size on disk |
 | `sonarr_search` | Search for TV series by name (returns tvdbId for adding) |
 | `sonarr_add_series` | Add a TV series to Sonarr (supports tags) |
@@ -324,6 +327,9 @@ Inspect existing episode and movie files with paginated summary or full MediaInf
 
 | Tool | Description |
 |------|-------------|
+| `radarr_get_library_report` | Library summary: movies by status, on disk, missing and missing-but-available, files by resolution and quality, size, largest movies |
+| `radarr_get_wanted_missing` | Wanted > Missing: monitored movies without a file, with availability and quality profile, paginated |
+| `radarr_get_cutoff_unmet` | Wanted > Cutoff Unmet: monitored movies below the profile cutoff, with quality profile and size, paginated |
 | `radarr_get_movies` | List movies in your library, optionally sorted by date added or size on disk |
 | `radarr_search` | Search for movies by name (returns tmdbId for adding) |
 | `radarr_add_movie` | Add a movie to Radarr (supports tags) |
